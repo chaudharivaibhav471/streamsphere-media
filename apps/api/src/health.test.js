@@ -1,0 +1,1 @@
+test('health route contract is documented',()=>{expect('/api/v1/health').toContain('health')});

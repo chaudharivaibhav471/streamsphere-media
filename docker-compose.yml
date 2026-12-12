@@ -1,0 +1,65 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-streamsphere}
+      POSTGRES_USER: ${POSTGRES_USER:-streamsphere}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_local_only}
+    ports: ["5461:5432"]
+    volumes: [streamsphere_pg:/var/lib/postgresql/data, ./db/init.sql:/docker-entrypoint-initdb.d/001-init.sql:ro]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-streamsphere} -d ${POSTGRES_DB:-streamsphere}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  redis:
+    image: redis:7-alpine
+    ports: ["6411:6379"]
+    volumes: [streamsphere_redis:/data]
+    command: ["redis-server", "--appendonly", "yes"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  api:
+    build: ./apps/api
+    env_file: .env
+    environment:
+      PORT: 4030
+      DATABASE_URL: postgresql://${POSTGRES_USER:-streamsphere}:${POSTGRES_PASSWORD:-change_me_local_only}@postgres:5432/${POSTGRES_DB:-streamsphere}
+      REDIS_URL: redis://redis:6379
+      MEDIA_SERVICE_URL: http://media:8000
+    ports: ["4031:4030"]
+    volumes: [media_uploads:/app/uploads]
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+  media:
+    build: ./services/media
+    environment:
+      UPLOAD_DIR: /app/uploads
+      REDIS_URL: redis://redis:6379
+    ports: ["8031:8000"]
+    volumes: [media_uploads:/app/uploads]
+    depends_on:
+      redis: {condition: service_healthy}
+  worker:
+    build: ./apps/worker
+    environment:
+      REDIS_URL: redis://redis:6379
+      DATABASE_URL: postgresql://${POSTGRES_USER:-streamsphere}:${POSTGRES_PASSWORD:-change_me_local_only}@postgres:5432/${POSTGRES_DB:-streamsphere}
+      MEDIA_SERVICE_URL: http://media:8000
+    depends_on:
+      redis: {condition: service_healthy}
+      postgres: {condition: service_healthy}
+  web:
+    build: ./apps/web
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:4031/api/v1
+    ports: ["3031:3000"]
+    depends_on: [api]
+volumes:
+  streamsphere_pg:
+  streamsphere_redis:
+  media_uploads:
